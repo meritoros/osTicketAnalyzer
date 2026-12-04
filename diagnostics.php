@@ -253,6 +253,73 @@ if ($fatal === null) {
             <?php endif; ?>
         </section>
 
+        <section class="card">
+            <h2>Konta techniczne (wykluczone ze statystyk)</h2>
+            <?php
+                $emailSrc = schema_user_email_source();
+                $excluded = reports_excluded_submitter_emails();
+            ?>
+            <?php if ($emailSrc === null): ?>
+                <div class="banner warn">
+                    Nie wykryto tabeli <code><?= h(tbl('user_email')) ?></code> (standardowe źródło adresów e-mail
+                    w osTickecie) — filtr kont technicznych jest skonfigurowany, ale nic nie wyklucza, dopóki ta
+                    tabela nie zostanie znaleziona.
+                </div>
+            <?php else: ?>
+                <p>Wykryto <code><?= h($emailSrc['table']) ?>.<?= h($emailSrc['email_col']) ?></code> ✔</p>
+            <?php endif; ?>
+            <?php if (empty($excluded)): ?>
+                <p class="muted">Lista wykluczonych adresów jest pusta (config.php → accounts.excluded_submitter_emails).</p>
+            <?php else: ?>
+                <table class="grid">
+                    <thead><tr><th>e-mail</th><th>konto znalezione</th><th>ticketów (ten adres jako zgłaszający)</th></tr></thead>
+                    <tbody>
+                    <?php foreach ($excluded as $email): ?>
+                        <?php
+                            $found = null;
+                            $cnt = null;
+                            if ($emailSrc !== null) {
+                                try {
+                                    $userRow = db_row(
+                                        "SELECT {$emailSrc['user_col']} AS uid FROM {$emailSrc['table']}
+                                         WHERE {$emailSrc['email_col']} = ? LIMIT 1",
+                                        's',
+                                        [$email]
+                                    );
+                                    $found = $userRow !== null;
+                                    $row = db_row(
+                                        "SELECT COUNT(*) AS c FROM " . tbl('ticket') . " t
+                                         WHERE t.user_id IN (
+                                             SELECT {$emailSrc['user_col']} FROM {$emailSrc['table']}
+                                             WHERE {$emailSrc['email_col']} = ?
+                                         )",
+                                        's',
+                                        [$email]
+                                    );
+                                    $cnt = $row ? (int) $row['c'] : 0;
+                                } catch (Throwable $e) {
+                                    $found = null;
+                                    $cnt = null;
+                                }
+                            }
+                        ?>
+                        <tr>
+                            <td><code><?= h($email) ?></code></td>
+                            <td>
+                                <?php if ($found === true): ?><span class="ok">✔ tak</span>
+                                <?php elseif ($found === false): ?><span class="muted">nie znaleziono</span>
+                                <?php else: ?><span class="error">błąd sprawdzania</span><?php endif; ?>
+                            </td>
+                            <td><?= $cnt !== null ? h($cnt) : '—' ?></td>
+                        </tr>
+                    <?php endforeach; ?>
+                    </tbody>
+                </table>
+                <p class="muted">„Nie znaleziono" może oznaczać literówkę w adresie albo że to konto jeszcze nie zgłosiło żadnego ticketa w <code><?= h(tbl('user')) ?></code>.</p>
+                <p class="muted">Konta <strong>nie</strong> są wykluczane z żadnego raportu natywnego osTicketa — tylko z tego panelu.</p>
+            <?php endif; ?>
+        </section>
+
     <?php endif; ?>
 </main>
 </body>

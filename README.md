@@ -128,6 +128,20 @@ Pulpit jest podzielony na zakładki: Przegląd / Priorytety / Pracownicy / Oceny
 
 ## Uwagi
 
+- **Konta techniczne wykluczone ze statystyk.** Zgłoszenia od adresów-automatów
+  (noreply, systemy logowania/rejestracji itp.) nie są prawdziwymi zgłoszeniami
+  klientów i potrafią zaburzać statystyki (np. robot zamykający tickety
+  błyskawicznie zaniżyłby średni czas obsługi). Lista adresów jest w
+  `config.php` → `accounts.excluded_submitter_emails` (domyślnie już ustawiona
+  na pięć kont: `noreply@`, `noreply2@`, `logi.it@`, `rejestracja.it@`,
+  `robot@meritoros.pl` — dopisz kolejne, jeśli znajdziecie więcej). Filtr
+  działa na WSZYSTKICH raportach w panelu (wolumen, analityka, mapa cieplna,
+  ranking, oceny, kontrola jakości) — zgłoszenia z tych adresów po prostu
+  nigdzie się nie liczą. Wymaga tabeli `ost_user_email` (standardowy schemat
+  osTicketa) do dopasowania adresu e-mail do zgłaszającego — jeśli jej nie
+  wykryjemy, filtr nic nie robi zamiast błędu (sprawdź w Diagnostyce, sekcja
+  „Konta techniczne"). Dotyczy tylko tego panelu — nie wpływa na natywne
+  raporty osTicketa ani na samego osTicketa.
 - **Ikona 🔁 — "sprawdź historię w osTickecie".** Oddzielna od ⏳. Pojawia się
   przy czasie rozwiązania (raport główny, Ranking priorytetowy i jego
   rozwinięcie, szczegóły ocen), gdy pierwsza odpowiedź była szybka (≤1h), ale

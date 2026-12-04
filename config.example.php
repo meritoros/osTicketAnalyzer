@@ -84,4 +84,21 @@ return [
         // tygodnie traktujemy jako inną sprawę, nie ciąg dalszy tej samej.
         'max_resolution_days' => (int) (getenv('OSTA_MAX_RESOLUTION_DAYS') ?: 14),
     ],
+
+    // --- Konta techniczne --------------------------------------------------
+    'accounts' => [
+        // Adresy e-mail kont technicznych (automaty, systemy, noreply) —
+        // ich zgłoszenia są wykluczane ze WSZYSTKICH statystyk w panelu,
+        // bo to nie są prawdziwe zgłoszenia klientów. Dopisz kolejne, jeśli
+        // znajdziecie więcej takich kont. Wymaga tabeli ost_user_email
+        // (standardowy schemat osTicketa) — jeśli jej nie ma, filtr po
+        // prostu nic nie robi (zero błędu).
+        'excluded_submitter_emails' => [
+            'noreply@meritoros.pl',
+            'noreply2@meritoros.pl',
+            'logi.it@meritoros.pl',
+            'rejestracja.it@meritoros.pl',
+            'robot@meritoros.pl',
+        ],
+    ],
 ];

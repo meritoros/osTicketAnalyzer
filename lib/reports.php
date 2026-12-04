@@ -70,6 +70,80 @@ function reports_priority_filter(?string $priCol, array $priorityIds, string &$t
 }
 
 /**
+ * Adresy e-mail kont technicznych (noreply, automaty rejestracji/logowania
+ * itp.) — ich zgłoszenia są wykluczane ze WSZYSTKICH statystyk w panelu,
+ * bo to nie są prawdziwe zgłoszenia klientów. Konfigurowalne przez
+ * config.php -> accounts.excluded_submitter_emails (dopisz kolejne, jeśli
+ * znajdziecie więcej takich kont).
+ */
+function reports_excluded_submitter_emails(): array
+{
+    // Domyślna lista działa od razu, bez edycji config.php na serwerze —
+    // tak samo jak próg reports.max_resolution_days. Dopisz kolejne konta
+    // w config.php -> accounts.excluded_submitter_emails (nadpisuje całość).
+    $default = [
+        'noreply@meritoros.pl',
+        'noreply2@meritoros.pl',
+        'logi.it@meritoros.pl',
+        'rejestracja.it@meritoros.pl',
+        'robot@meritoros.pl',
+    ];
+    $list = cfg('accounts.excluded_submitter_emails', $default);
+    if (!is_array($list)) {
+        return [];
+    }
+    $out = [];
+    foreach ($list as $email) {
+        $email = trim((string) $email);
+        if ($email !== '') {
+            $out[] = $email;
+        }
+    }
+    return $out;
+}
+
+/**
+ * Wykrywa tabelę/kolumny z adresem e-mail zgłaszającego (standardowo
+ * ost_user_email: user_id, address). Zwraca null, gdy nie wykryto —
+ * filtr kont technicznych wtedy po prostu nie działa, bez błędu.
+ */
+function schema_user_email_source(): ?array
+{
+    $table = tbl('user_email');
+    if (db_table_exists($table) && db_column_exists($table, 'user_id') && db_column_exists($table, 'address')) {
+        return ['table' => $table, 'user_col' => 'user_id', 'email_col' => 'address'];
+    }
+    return null;
+}
+
+/**
+ * Fragment SQL wykluczający tickety zgłoszone przez konta techniczne
+ * (patrz reports_excluded_submitter_emails()). Wymaga w zapytaniu aliasu
+ * ost_ticket podanego w $ticketAlias (domyślnie "t") z kolumną user_id.
+ * Brak skonfigurowanej listy albo brak wykrytego źródła e-maili (ost_user_email)
+ * = brak filtra, zero efektu ubocznego — zgodnie z zasadą defensywnego
+ * wykrywania schematu stosowaną w całym projekcie.
+ */
+function reports_exclude_technical_submitters(string &$types, array &$params, string $ticketAlias = 't'): string
+{
+    $emails = reports_excluded_submitter_emails();
+    if (empty($emails)) {
+        return '';
+    }
+    $src = schema_user_email_source();
+    if ($src === null) {
+        return '';
+    }
+    $place = implode(',', array_fill(0, count($emails), '?'));
+    foreach ($emails as $email) { $types .= 's'; $params[] = $email; }
+    return " AND NOT EXISTS (
+                SELECT 1 FROM {$src['table']} ue
+                WHERE ue.{$src['user_col']} = $ticketAlias.user_id
+                  AND ue.{$src['email_col']} IN ($place)
+            ) ";
+}
+
+/**
  * Próg (w dniach) powyżej którego czas "otwarcie→zamknięcie" traktujemy jako
  * „wznowiony po długiej przerwie" — ticket sprzed lat, do którego klient
  * wraca z nową, niezwiązaną sprawą (np. "proszę o przedłużenie certyfikatu"
@@ -237,6 +311,7 @@ function report_high_priority_closed(array $priorityIds, ?string $from, ?string 
         $dateCol = 't.closed';
     }
     $sql .= reports_priority_filter($priCol, $priorityIds, $types, $params);
+    $sql .= reports_exclude_technical_submitters($types, $params);
 
     $limit = max(1, min($limit, 10000));
     $sql  .= " ORDER BY $dateCol DESC LIMIT " . $limit;
@@ -260,6 +335,7 @@ function report_volume(?string $from, ?string $to): array
     $createdSql = "SELECT DATE(t.created) AS day, COUNT(*) AS created, 0 AS closed
                     FROM $T t
                     WHERE 1=1 " . reports_range('t.created', $from, $to, $typesC, $paramsC)
+                 . reports_exclude_technical_submitters($typesC, $paramsC)
                  . ' GROUP BY DATE(t.created)';
 
     $typesX = ''; $paramsX = [];
@@ -270,6 +346,7 @@ function report_volume(?string $from, ?string $to): array
     $closedSql = "SELECT DATE(t.closed) AS day, 0 AS created, COUNT(*) AS closed
                   FROM $T t
                   WHERE t.closed IS NOT NULL " . reports_range('t.closed', $from, $to, $typesX, $paramsX)
+                 . reports_exclude_technical_submitters($typesX, $paramsX)
                  . ' GROUP BY DATE(t.closed)';
 
     $sql = "SELECT day, SUM(created) AS created, SUM(closed) AS closed
@@ -298,6 +375,7 @@ function report_by_agent(?string $from, ?string $to, int $limit = 50, string $ba
         $sql .= ' AND t.closed IS NOT NULL ';
     }
     $sql .= reports_range($dateCol, $from, $to, $types, $params);
+    $sql .= reports_exclude_technical_submitters($types, $params);
     $sql .= ' GROUP BY st.staff_id ORDER BY total DESC LIMIT ' . max(1, min($limit, 500));
 
     return db_rows($sql, $types, $params);
@@ -320,6 +398,7 @@ function report_by_submitter(?string $from, ?string $to, int $limit = 50, string
         $sql .= ' AND t.closed IS NOT NULL ';
     }
     $sql .= reports_range($dateCol, $from, $to, $types, $params);
+    $sql .= reports_exclude_technical_submitters($types, $params);
     $sql .= ' GROUP BY u.id ORDER BY total DESC LIMIT ' . max(1, min($limit, 500));
 
     return db_rows($sql, $types, $params);
@@ -349,6 +428,7 @@ function report_by_priority(?string $from, ?string $to): array
     $sql .= " LEFT JOIN $PR pr ON pr.priority_id = $priCol
               WHERE 1=1 ";
     $sql .= reports_date_where($from, $to, $types, $params);
+    $sql .= reports_exclude_technical_submitters($types, $params);
     $sql .= " GROUP BY pr.priority_id ORDER BY total DESC";
 
     return db_rows($sql, $types, $params);
@@ -432,6 +512,7 @@ function report_closed_summary(?string $from, ?string $to, string $basis = 'clos
              . reports_first_response_join()
              . ' WHERE 1=1 ';
         $sql .= reports_range('t.created', $from, $to, $types, $params);
+        $sql .= reports_exclude_technical_submitters($types, $params);
         $row = db_row($sql, $types, $params);
         return $row ?: null;
     }
@@ -444,6 +525,7 @@ function report_closed_summary(?string $from, ?string $to, string $basis = 'clos
             FROM $T t
             WHERE t.closed IS NOT NULL ";
     $sqlClosed .= reports_range('t.closed', $from, $to, $types, $params);
+    $sqlClosed .= reports_exclude_technical_submitters($types, $params);
     $closedRow = db_row($sqlClosed, $types, $params);
 
     $typesFr = '';
@@ -455,6 +537,7 @@ function report_closed_summary(?string $from, ?string $to, string $basis = 'clos
          . reports_first_response_join()
          . " WHERE fr.first_response_at IS NOT NULL ";
     $sqlFr .= reports_range('fr.first_response_at', $from, $to, $typesFr, $paramsFr);
+    $sqlFr .= reports_exclude_technical_submitters($typesFr, $paramsFr);
     $frRow = db_row($sqlFr, $typesFr, $paramsFr);
 
     return [
@@ -500,6 +583,7 @@ function report_closed_by_priority(?string $from, ?string $to, string $basis = '
              . reports_first_response_join()
              . ' WHERE 1=1 ';
         $sql .= reports_range('t.created', $from, $to, $types, $params);
+        $sql .= reports_exclude_technical_submitters($types, $params);
         $sql .= ' GROUP BY pr.priority_id ORDER BY total DESC';
         return db_rows($sql, $types, $params);
     }
@@ -519,6 +603,7 @@ function report_closed_by_priority(?string $from, ?string $to, string $basis = '
     $sql .= " LEFT JOIN $PR pr ON pr.priority_id = " . ($priCol ?? 'NULL') . "
               WHERE t.closed IS NOT NULL ";
     $sql .= reports_range('t.closed', $from, $to, $types, $params);
+    $sql .= reports_exclude_technical_submitters($types, $params);
     $sql .= " GROUP BY pr.priority_id";
     $rows = db_rows($sql, $types, $params);
 
@@ -535,6 +620,7 @@ function report_closed_by_priority(?string $from, ?string $to, string $basis = '
          . reports_first_response_join()
          . " WHERE fr.first_response_at IS NOT NULL ";
     $sqlFr .= reports_range('fr.first_response_at', $from, $to, $typesFr, $paramsFr);
+    $sqlFr .= reports_exclude_technical_submitters($typesFr, $paramsFr);
     $sqlFr .= " GROUP BY pr.priority_id";
     $frByPriority = [];
     foreach (db_rows($sqlFr, $typesFr, $paramsFr) as $r) {
@@ -572,6 +658,7 @@ function report_closed_by_department(?string $from, ?string $to, string $basis =
                 LEFT JOIN $D d ON d.id = t.dept_id
                 WHERE 1=1 ";
         $sql .= reports_range('t.created', $from, $to, $types, $params);
+        $sql .= reports_exclude_technical_submitters($types, $params);
         $sql .= ' GROUP BY d.id ORDER BY total DESC';
         return db_rows($sql, $types, $params);
     }
@@ -585,6 +672,7 @@ function report_closed_by_department(?string $from, ?string $to, string $basis =
             LEFT JOIN $D d ON d.id = t.dept_id
             WHERE t.closed IS NOT NULL ";
     $sql .= reports_range('t.closed', $from, $to, $types, $params);
+    $sql .= reports_exclude_technical_submitters($types, $params);
     $sql .= " GROUP BY d.id ORDER BY total DESC";
 
     return db_rows($sql, $types, $params);
@@ -602,6 +690,7 @@ function report_closed_over_time(?string $from, ?string $to, string $basis = 'cl
         $sql = "SELECT DATE(t.created) AS day, COUNT(*) AS closed
                 FROM $T t WHERE 1=1 ";
         $sql .= reports_range('t.created', $from, $to, $types, $params);
+        $sql .= reports_exclude_technical_submitters($types, $params);
         $sql .= ' GROUP BY DATE(t.created) ORDER BY day ASC';
         return db_rows($sql, $types, $params);
     }
@@ -610,6 +699,7 @@ function report_closed_over_time(?string $from, ?string $to, string $basis = 'cl
             FROM $T t
             WHERE t.closed IS NOT NULL ";
     $sql .= reports_range('t.closed', $from, $to, $types, $params);
+    $sql .= reports_exclude_technical_submitters($types, $params);
     $sql .= " GROUP BY DATE(t.closed) ORDER BY day ASC";
 
     return db_rows($sql, $types, $params);
@@ -621,10 +711,12 @@ function report_overview(?string $from, ?string $to, string $basis = 'closed'): 
     $T = tbl('ticket');
     $S = tbl('ticket_status');
 
-    $openRow = db_row(
-        "SELECT COUNT(*) AS c FROM $T t
-         JOIN $S s ON s.id = t.status_id AND s.state = 'open'"
-    );
+    $openTypes = '';
+    $openParams = [];
+    $openSql = "SELECT COUNT(*) AS c FROM $T t
+         JOIN $S s ON s.id = t.status_id AND s.state = 'open' WHERE 1=1 "
+        . reports_exclude_technical_submitters($openTypes, $openParams);
+    $openRow = db_row($openSql, $openTypes, $openParams);
     $closed = report_closed_summary($from, $to, $basis);
 
     return [
@@ -706,6 +798,7 @@ function report_created_cohort(?string $from, ?string $to, array $deptIds = []):
          . reports_first_response_join()
          . ' WHERE 1=1 ';
     $sql .= reports_range('t.created', $from, $to, $types, $params);
+    $sql .= reports_exclude_technical_submitters($types, $params);
     if (!empty($deptIds)) {
         $place = implode(',', array_fill(0, count($deptIds), '?'));
         $sql .= " AND t.dept_id IN ($place) ";
@@ -839,6 +932,7 @@ function report_breakdown(string $dimension, string $metric, ?string $from, ?str
     $sql .= $needFr
         ? reports_range('fr.first_response_at', $from, $to, $types, $params)
         : reports_range('t.closed', $from, $to, $types, $params);
+    $sql .= reports_exclude_technical_submitters($types, $params);
     $sql .= " GROUP BY entity_id, pr.priority_id
               HAVING entity_id IS NOT NULL
               ORDER BY entity_name ASC, pr.priority_urgency DESC";
@@ -913,6 +1007,7 @@ function report_priority_tickets(array $priorityIds, ?string $from, ?string $to,
         $sql .= ' AND st.isactive = 1 ';
     }
     $sql .= reports_range('t.closed', $from, $to, $types, $params);
+    $sql .= reports_exclude_technical_submitters($types, $params);
 
     $limit = max(1, min($limit, 20000));
     $sql  .= ' ORDER BY resolution_seconds DESC LIMIT ' . $limit;
@@ -991,6 +1086,7 @@ function report_priority_first_response_tickets(array $priorityIds, ?string $fro
         $sql .= ' AND st.isactive = 1 ';
     }
     $sql .= reports_range('fr.first_response_at', $from, $to, $types, $params);
+    $sql .= reports_exclude_technical_submitters($types, $params);
 
     $limit = max(1, min($limit, 20000));
     $sql  .= ' ORDER BY first_response_seconds DESC LIMIT ' . $limit;
@@ -1157,6 +1253,7 @@ function report_ratings(?string $from, ?string $to, array $priorityIds = []): ar
               WHERE t.closed IS NOT NULL ";
     $inner .= reports_priority_filter($priCol, $priorityIds, $types, $params);
     $inner .= reports_range('t.closed', $from, $to, $types, $params);
+    $inner .= reports_exclude_technical_submitters($types, $params);
 
     $summary = db_row(
         "SELECT COUNT(*) AS total_closed,
@@ -1227,6 +1324,7 @@ function report_ratings_detail(int $rating, ?string $from, ?string $to, array $p
          . " WHERE t.closed IS NOT NULL AND ($ratingExpr) = ? ";
     $sql .= reports_priority_filter($priCol, $priorityIds, $types, $params);
     $sql .= reports_range('t.closed', $from, $to, $types, $params);
+    $sql .= reports_exclude_technical_submitters($types, $params);
     $limit = max(1, min($limit, 1000));
     $sql  .= ' ORDER BY t.closed DESC LIMIT ' . $limit;
 
@@ -1284,6 +1382,7 @@ function report_ratings_breakdown(string $dimension, ?string $from, ?string $to,
          . " WHERE t.closed IS NOT NULL " . $exists;
     $sql .= reports_priority_filter($priCol, $priorityIds, $types, $params);
     $sql .= reports_range('t.closed', $from, $to, $types, $params);
+    $sql .= reports_exclude_technical_submitters($types, $params);
     $sql .= " GROUP BY entity_id HAVING entity_id IS NOT NULL ORDER BY avg_rating ASC";
 
     return ['available' => true, 'data' => db_rows($sql, $types, $params)];
@@ -1346,6 +1445,7 @@ function report_quick_close_gap(int $fastResponseMinutes, ?string $from, ?string
                AND TIMESTAMPDIFF(SECOND, fr.first_response_at, t.closed) >= ? ";
     $sql .= reports_priority_filter($priCol, $priorityIds, $types, $params);
     $sql .= reports_range('t.closed', $from, $to, $types, $params);
+    $sql .= reports_exclude_technical_submitters($types, $params);
     $limit = max(1, min($limit, 2000));
     $sql  .= ' ORDER BY gap_seconds DESC LIMIT ' . $limit;
 
