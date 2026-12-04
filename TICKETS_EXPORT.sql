@@ -83,7 +83,7 @@ SELECT
 FROM ost_ticket t
 LEFT JOIN ost_ticket_status   s  ON s.id = t.status_id
 LEFT JOIN ost_ticket__cdata   cd ON cd.ticket_id = t.ticket_id
-LEFT JOIN ost_ticket_priority pr ON pr.priority_id = COALESCE(cd.priority, t.priority_id)
+LEFT JOIN ost_ticket_priority pr ON pr.priority_id = cd.priority
 LEFT JOIN ost_department      d  ON d.id = t.dept_id
 LEFT JOIN ost_team            tm ON tm.team_id = t.team_id
 LEFT JOIN ost_staff           st ON st.staff_id = t.staff_id
