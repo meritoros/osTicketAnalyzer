@@ -6,14 +6,13 @@
 -- Zanim uruchomicie:
 --   * prefiks tabel "ost_" — jeśli w waszej instalacji jest inny, podmieńcie
 --     wszędzie (sprawdźcie: SHOW TABLES LIKE '%ticket';)
---   * rating_raw = surowa wartość pola "Twoja ocena Ticketa" (typ "choices"
---     w osTickecie, kolumna ost_ticket__cdata.OcenaTicketa) — to NIE jest
---     gotowa liczba ani ciąg gwiazdek, tylko tekst wybranej opcji z listy.
---     Sprawdźcie najpierw, jakie wartości tam faktycznie są:
---       SELECT OcenaTicketa, COUNT(*) FROM ost_ticket__cdata
---       GROUP BY OcenaTicketa ORDER BY COUNT(*) DESC;
---     i dopiero wtedy, w Power BI albo tutaj w SQL, zamieńcie te teksty na
---     liczbę punktów (np. CASE WHEN rating_raw = '5 gwiazdek' THEN 5 ...).
+--   * rating = ocena ticketu (1-5) wyciągnięta z pola "Twoja ocena Ticketa"
+--     (ost_ticket__cdata.OcenaTicketa). W bazie wartość bywa zapisana na
+--     kilka sposobów historycznie: "5,⭐⭐⭐⭐⭐", sama liczba "5", albo (35
+--     starych ticketów) literalnie treść etykiety pola "1 - źle ; 5 - bardzo
+--     dobrze" — to ostatnie NIE jest realną oceną (klient nic nie wybrał,
+--     to zapisany tekst podpowiedzi), więc traktujemy to jako brak oceny.
+--     rating_raw zostawione obok jako surowa wartość, na wszelki wypadek.
 --   * lista e-maili kont technicznych w is_technical_account — dopiszcie
 --     swoje, jeśli macie więcej takich kont
 
@@ -43,6 +42,14 @@ SELECT
     cd.subject                                             AS subject,
     cd.OcenaTicketa                                        AS rating_raw,
     cd.UwagiDoOceny                                        AS rating_comment,
+
+    CASE
+        WHEN cd.OcenaTicketa REGEXP '^[0-9]+,' THEN CAST(SUBSTRING_INDEX(cd.OcenaTicketa, ',', 1) AS UNSIGNED)
+        WHEN cd.OcenaTicketa REGEXP '^[0-9]+$'  THEN CAST(cd.OcenaTicketa AS UNSIGNED)
+        ELSE NULL
+    END                                                     AS rating,
+    -- NULL = brak oceny ("1 - źle ; 5 - bardzo dobrze" to zapisana treść
+    -- etykiety, nie realny wybór klienta, więc też wpada tutaj jako NULL
 
     fr.first_response_at,
     TIMESTAMPDIFF(SECOND, t.created, fr.first_response_at) AS first_response_seconds,
