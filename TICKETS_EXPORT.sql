@@ -6,9 +6,14 @@
 -- Zanim uruchomicie:
 --   * prefiks tabel "ost_" — jeśli w waszej instalacji jest inny, podmieńcie
 --     wszędzie (sprawdźcie: SHOW TABLES LIKE '%ticket';)
---   * kolumna z oceną (gwiazdki) ma różną nazwę zależnie od instalacji —
---     odkomentujcie linię "cd.NAZWA_KOLUMNY_OCENY" i wpiszcie właściwą
---     (zobacz SCHEMA_REFERENCE.md, punkt 2.J)
+--   * rating_raw = surowa wartość pola "Twoja ocena Ticketa" (typ "choices"
+--     w osTickecie, kolumna ost_ticket__cdata.OcenaTicketa) — to NIE jest
+--     gotowa liczba ani ciąg gwiazdek, tylko tekst wybranej opcji z listy.
+--     Sprawdźcie najpierw, jakie wartości tam faktycznie są:
+--       SELECT OcenaTicketa, COUNT(*) FROM ost_ticket__cdata
+--       GROUP BY OcenaTicketa ORDER BY COUNT(*) DESC;
+--     i dopiero wtedy, w Power BI albo tutaj w SQL, zamieńcie te teksty na
+--     liczbę punktów (np. CASE WHEN rating_raw = '5 gwiazdek' THEN 5 ...).
 --   * lista e-maili kont technicznych w is_technical_account — dopiszcie
 --     swoje, jeśli macie więcej takich kont
 
@@ -36,7 +41,8 @@ SELECT
       WHERE ue.user_id = u.id ORDER BY ue.id LIMIT 1)      AS submitter_email,
 
     cd.subject                                             AS subject,
-    -- cd.NAZWA_KOLUMNY_OCENY                              AS rating_raw,
+    cd.OcenaTicketa                                        AS rating_raw,
+    cd.UwagiDoOceny                                        AS rating_comment,
 
     fr.first_response_at,
     TIMESTAMPDIFF(SECOND, t.created, fr.first_response_at) AS first_response_seconds,
