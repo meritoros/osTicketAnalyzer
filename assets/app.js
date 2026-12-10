@@ -228,7 +228,12 @@ function fmtDateTime(v) { return v ? String(v) : '—'; }
 // w lib/reports.php) — czas nadal jest pokazany, tylko oznaczony jako pominięty
 // w uśrednieniach, żeby nie wyglądało to jak ukrywanie danych.
 function durBadge(seconds, kind, isOutlier) {
-    if (seconds === null || seconds === undefined) return '<span class="muted">—</span>';
+    // null/undefined = brak danych; wartość ujemna = niespójne daty (np. wpis
+    // z wątku sprzed utworzenia ticketa po scaleniu) — w obu przypadkach szary
+    // „—", a NIE niebieska pigułka z „—" w środku (mylona z pauzą/statystyką).
+    if (seconds === null || seconds === undefined || !(Number(seconds) >= 0)) {
+        return '<span class="muted">—</span>';
+    }
     const badge = isOutlier
         ? ' <span class="dur-outlier-flag" title="Ticket sprzed dawna wznowiony po długiej przerwie — ten czas jest pominięty w uśrednieniach, żeby nie zawyżał statystyk">⏳</span>'
         : '';

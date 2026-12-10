@@ -30,20 +30,43 @@ function reports_date_where(?string $from, ?string $to, string &$types, array &$
 }
 
 /**
- * Fragment SQL: LEFT JOIN wątku + podzapytania z pierwszą odpowiedzią agenta.
- * Daje alias fr.first_response_at (najwcześniejsza odpowiedź człowieka w wątku).
+ * Fragment SQL: podzapytanie z pierwszą odpowiedzią agenta.
+ * Daje alias fr.first_response_at (najwcześniejsza odpowiedź człowieka w wątku,
+ * ale NIE wcześniejsza niż utworzenie samego ticketa).
+ *
+ * UWAGA — scalanie ticketów (osTicket „merge"/„Powiązane zgłoszenia"): przy
+ * scaleniu wpisy wątku ze ZgłoszeniA-dziecka trafiają do wątku ticketa-rodzica.
+ * Rodzic potrafi mieć datę utworzenia (np. listopad), a w swoim wątku wpisy
+ * sprzed scalenia (np. maj) — starsze niż on sam. Samo MIN(te.created) brało
+ * wtedy majowy wpis jako „pierwszą odpowiedź", przez co
+ * TIMESTAMPDIFF(created→first_response) wychodził UJEMNY (odpowiedź „przed"
+ * utworzeniem), fmtDuration pokazywał „—" w niebieskiej pigułce (mylona z
+ * pauzą), a w średnich ujemne wartości ściągały wynik poniżej zera → cała
+ * komórka „—". Zgłoszony przypadek: #646651 (rodzic z 24.11.2026, wpisy z maja),
+ * agent Paweł R., dział IT/RPA, priorytet Normal.
+ *
+ * Poprawka: pierwsza odpowiedź liczona jest WYŁĄCZNIE z wpisów powstałych
+ * w czasie życia TEGO ticketa (te.created >= t2.created). Wpisy wklejone
+ * scaleniem, starsze niż rodzic, są pomijane — majowa praca nad oryginalnym
+ * zgłoszeniem i tak jest reprezentowana przez samo zgłoszenie-dziecko (ma
+ * własną, poprawną datę). Dzięki temu first_response_at nigdy nie jest
+ * wcześniejszy niż utworzenie ticketa → brak wartości ujemnych.
  */
 function reports_first_response_join(): string
 {
     $TH = tbl('thread');
     $TE = tbl('thread_entry');
-    return " LEFT JOIN $TH th ON th.object_id = t.ticket_id AND th.object_type = 'T'
-             LEFT JOIN (
-                 SELECT te.thread_id, MIN(te.created) AS first_response_at
-                 FROM $TE te
-                 WHERE te.type = 'R' AND te.staff_id > 0
-                 GROUP BY te.thread_id
-             ) fr ON fr.thread_id = th.id ";
+    $T  = tbl('ticket');
+    return " LEFT JOIN (
+                 SELECT th.object_id AS ticket_id, MIN(te.created) AS first_response_at
+                 FROM $TH th
+                 JOIN $TE te ON te.thread_id = th.id
+                 JOIN $T  t2 ON t2.ticket_id = th.object_id
+                 WHERE th.object_type = 'T'
+                   AND te.type = 'R' AND te.staff_id > 0
+                   AND te.created >= t2.created
+                 GROUP BY th.object_id
+             ) fr ON fr.ticket_id = t.ticket_id ";
 }
 
 /** Wyrażenie SQL wskazujące kolumnę z priorytetem ticketu (t.* albo cd.*). */
@@ -323,13 +346,16 @@ function report_high_priority_closed(array $priorityIds, ?string $from, ?string 
     $sql .= " LEFT JOIN $PR pr ON pr.priority_id = " . ($priCol ?? 'NULL') . "
               LEFT JOIN $U u   ON u.id = t.user_id
               LEFT JOIN $ST st ON st.staff_id = t.staff_id
-              LEFT JOIN $TH th ON th.object_id = t.ticket_id AND th.object_type = 'T'
               LEFT JOIN (
-                  SELECT te.thread_id, MIN(te.created) AS first_response_at
-                  FROM $TE te
-                  WHERE te.type = 'R' AND te.staff_id > 0
-                  GROUP BY te.thread_id
-              ) fr ON fr.thread_id = th.id
+                  SELECT th.object_id AS ticket_id, MIN(te.created) AS first_response_at
+                  FROM $TH th
+                  JOIN $TE te ON te.thread_id = th.id
+                  JOIN $T  t2 ON t2.ticket_id = th.object_id
+                  WHERE th.object_type = 'T'
+                    AND te.type = 'R' AND te.staff_id > 0
+                    AND te.created >= t2.created
+                  GROUP BY th.object_id
+              ) fr ON fr.ticket_id = t.ticket_id
               WHERE 1=1 ";
 
     $types  = '';
