@@ -212,21 +212,53 @@ function reports_gap_seconds_expr(): string
 }
 
 /**
- * Wyrażenie SQL czasu 1. odpowiedzi (sekundy) do UŚREDNIEŃ — zwraca NULL dla
- * ticketów, których faktyczne zamknięcie przekracza próg „wznowiony po
- * długiej przerwie" (ta sama flaga ⏳ co przy czasie rozwiązania). Decyzja
- * zespołu: ticket-widmo nie ma wpływać na ŻADNĄ statystykę czasową — ani
- * rozwiązania, ani pierwszej odpowiedzi — liczy się wyłącznie do liczby
- * ticketów. Ticket wciąż otwarty (t.closed IS NULL) nie jest tu niczym
- * wykluczany — nie ma jeszcze zamknięcia, więc nie może być "wznowiony po
- * przerwie" w tym sensie.
+ * Wyrażenie SQL czasu 1. odpowiedzi (sekundy) do UŚREDNIEŃ.
+ *
+ * Czas 1. odpowiedzi zależy WYŁĄCZNIE od odstępu zgłoszenie → pierwsza
+ * odpowiedź agenta — NIE od tego, kiedy (ani czy) ticket się zamknął.
+ *
+ * Wcześniej warunek brzmiał „created → closed <= $days" (ta sama flaga ⏳ co
+ * przy czasie rozwiązania). To był błąd: ticket z szybką odpowiedzią, ale
+ * zamknięty dopiero po >14 dniach — norma dla priorytetu „Normal", gdzie
+ * sprawa tygodniami czeka na klienta/projekt — wypadał ze średniej 1.
+ * odpowiedzi. U agenta/działu, u którego WSZYSTKIE tickety danego priorytetu
+ * zamykają się po >14 dniach, średnia znikała całkowicie (pusta komórka „—"
+ * w Rankingu priorytetowym, tylko dla „Normal", podczas gdy „Low"/„High" —
+ * zamykane szybciej — liczyły się normalnie). Zgłoszony przypadek: Paweł R.,
+ * dział IT/RPA, priorytet Normal.
+ *
+ * Właściwy sygnał „wskrzeszenia" (próg ⏳) dotyczy czasu ROZWIĄZANIA
+ * (zgłoszenie→zamknięcie), nie pierwszej odpowiedzi — przykład z 2024 r.
+ * (certyfikat wznowiony po 2 latach) miał pierwszą odpowiedź w 2024 r. liczoną
+ * w minutach; to tylko „otwarcie→zamknięcie" rozciągało się na lata. Dlatego
+ * tutaj filtrujemy po odstępie SAMEJ ODPOWIEDZI: ticket, w którym pierwsza
+ * odpowiedź padła dopiero po >$days od zgłoszenia (prawdziwy artefakt
+ * reaktywacji sprzed lat), nadal jest pomijany, ale ticket, który po prostu
+ * długo czekał na zamknięcie, liczy się normalnie. Ticket wciąż otwarty
+ * (t.closed IS NULL), który dostał już odpowiedź, też się liczy.
  */
 function reports_first_response_seconds_agg_expr(): string
 {
     $days = reports_max_resolution_days();
     return "(CASE WHEN fr.first_response_at IS NOT NULL
-                   AND (t.closed IS NULL OR TIMESTAMPDIFF(DAY, t.created, t.closed) <= $days)
+                   AND TIMESTAMPDIFF(DAY, t.created, fr.first_response_at) <= $days
                    THEN TIMESTAMPDIFF(SECOND, t.created, fr.first_response_at) END)";
+}
+
+/**
+ * Flaga 1/0: czy czas 1. odpowiedzi tego ticketa jest pomijany w uśrednieniach
+ * jako artefakt „wskrzeszenia" (pierwsza odpowiedź dopiero po >$days od
+ * zgłoszenia). Odpowiednik reports_resolution_outlier_expr() dla czasu
+ * rozwiązania — do surowych list, gdzie pokazujemy prawdziwą wartość, tylko
+ * oznaczoną. UWAGA: liczy się wg odstępu zgłoszenie→odpowiedź, NIE wg daty
+ * zamknięcia (patrz reports_first_response_seconds_agg_expr()).
+ */
+function reports_first_response_outlier_expr(): string
+{
+    $days = reports_max_resolution_days();
+    return "(CASE WHEN fr.first_response_at IS NOT NULL
+                   AND TIMESTAMPDIFF(DAY, t.created, fr.first_response_at) > $days
+                   THEN 1 ELSE 0 END)";
 }
 
 /**
@@ -277,6 +309,7 @@ function report_high_priority_closed(array $priorityIds, ?string $from, ?string 
                      ELSE NULL END                 AS resolution_seconds,
                 CASE WHEN t.closed IS NOT NULL THEN " . reports_resolution_outlier_expr() . "
                      ELSE 0 END                    AS resolution_is_outlier,
+                " . reports_first_response_outlier_expr() . " AS first_response_is_outlier,
                 CASE WHEN t.closed IS NOT NULL THEN 1 ELSE 0 END AS is_closed,
                 " . reports_possible_reopen_expr() . " AS possible_reopen,
                 " . reports_gap_seconds_expr() . " AS gap_seconds

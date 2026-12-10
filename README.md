@@ -213,16 +213,29 @@ Pulpit jest podzielony na zakładki: Przegląd / Priorytety / Pracownicy / Oceny
   próg z `config.php` → `reports.max_resolution_days` (domyślnie **14 dni** —
   decyzja zespołu: ticket wznowiony po dłuższej przerwie niż dwa tygodnie to
   już raczej inna sprawa niż ciąg dalszy tej samej obsługi),
-  jest wykluczany z uśrednień/sum **zarówno czasu rozwiązania, jak i czasu
-  pierwszej odpowiedzi** (analityka zamkniętych, mapa cieplna, ranking
-  priorytetowy, raport główny) — ale nadal liczy się jako zamknięty/z
-  odpowiedzią (nie znika z żadnych liczników ticketów). Na surowych listach
+  jest wykluczany z uśrednień/sum **czasu rozwiązania** (analityka zamkniętych,
+  mapa cieplna, ranking priorytetowy, raport główny) — ale nadal liczy się jako
+  zamknięty (nie znika z żadnych liczników ticketów). Na surowych listach
   (raport główny, rozwinięcie agenta, kontrola jakości) taki ticket nadal jest
   widoczny, tylko oznaczony ikoną ⏳ z podpowiedzią, dlaczego jego czas jest
-  pominięty w średniej. Wcześniej próg obejmował tylko czas rozwiązania —
-  zgłoszony przez kierownika przypadek (reaktywacja ticketa z 2024 r. przez
-  "proszę o przedłużenie certyfikatu") pokazał, że bez rozszerzenia na czas
-  1. odpowiedzi taki ticket nadal potrafił wejść do innych statystyk.
+  pominięty w średniej.
+- **Czas 1. odpowiedzi filtrowany po odstępie SAMEJ odpowiedzi, nie po dacie
+  zamknięcia.** To osobny próg od czasu rozwiązania. Ze średniej 1. odpowiedzi
+  pomijamy tylko tickety, w których **pierwsza odpowiedź padła dopiero po
+  >14 dniach od zgłoszenia** (prawdziwy artefakt „wskrzeszenia" — np. reaktywacja
+  ticketa sprzed lat). Ticket, który dostał szybką odpowiedź, ale zamknął się
+  dopiero po tygodniach (norma dla priorytetu **Normal**: sprawa czeka na
+  klienta/projekt), liczy się do średniej 1. odpowiedzi normalnie.
+  > Wcześniejszy błąd: czas 1. odpowiedzi był wykluczany tym samym progiem co
+  > rozwiązanie, czyli po dacie `created → closed`. Skutek: u agenta/działu,
+  > u którego wszystkie tickety danego priorytetu zamykają się po >14 dniach,
+  > średnia 1. odpowiedzi znikała całkowicie (pusta komórka „—" w Rankingu
+  > priorytetowym — tylko dla „Normal", bo „Low"/„High" zamykają się szybciej).
+  > Zgłoszony przypadek: Paweł R., dział IT/RPA, maj. Przykład z 2024 r.
+  > (certyfikat wznowiony po 2 latach) miał pierwszą odpowiedź liczoną w minutach
+  > — problemem było tylko „otwarcie→zamknięcie", więc czas 1. odpowiedzi nie
+  > powinien być nim dotknięty. Patrz `reports_first_response_seconds_agg_expr()`
+  > i `reports_first_response_outlier_expr()` w `lib/reports.php`.
 - **Czas pierwszej odpowiedzi liczy się do miesiąca, w którym padła ODPOWIEDŹ,
   nie do miesiąca zamknięcia ticketa.** Przykład zgłoszony przez kierownika:
   ticket założony w sierpniu, pierwsza odpowiedź też w sierpniu, ale ticket

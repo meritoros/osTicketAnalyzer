@@ -282,10 +282,14 @@ async function loadMain() {
         }
 
         const withResp = data.filter((r) => r.first_response_seconds !== null);
-        // Tickety wznowione po długiej przerwie (⏳) liczą się do "z odpowiedzią"
-        // (to tylko licznik), ale NIE wliczamy ich do średniej — inaczej jeden
-        // taki ticket potrafi zafałszować średni czas do 1. odpowiedzi.
-        const withRespForAvg = withResp.filter((r) => !r.resolution_is_outlier);
+        // Ze średniej 1. odpowiedzi pomijamy tylko artefakty „wskrzeszenia",
+        // czyli tickety, w których PIERWSZA ODPOWIEDŹ padła dopiero po >14 dniach
+        // od zgłoszenia (flaga first_response_is_outlier z backendu). NIE
+        // filtrujemy już po resolution_is_outlier (data ZAMKNIĘCIA) — ticket
+        // z szybką odpowiedzią, ale zamknięty po tygodniach (norma dla „Normal"),
+        // musi liczyć się do średniej 1. odpowiedzi, inaczej cała kolumna potrafi
+        // zniknąć (patrz reports_first_response_seconds_agg_expr w lib/reports.php).
+        const withRespForAvg = withResp.filter((r) => !r.first_response_is_outlier);
         const avg = withRespForAvg.length
             ? Math.round(withRespForAvg.reduce((a, r) => a + Number(r.first_response_seconds), 0) / withRespForAvg.length)
             : null;
